@@ -1,4 +1,6 @@
 import express, { type Request, type Response } from 'express';
+import SwaggerUI from 'swagger-ui-express'
+import swaggerDocument from './open-api.json' with { type: 'json' };
 
 const app = express();
 const PORT = 3000;
@@ -6,7 +8,7 @@ const PORT = 3000;
 app.use(express.json()); // automatically parse incoming JSON payloads
 
 interface TaskParams {
-  id: number;
+  id: string;
 }
 
 // Define Task object
@@ -45,28 +47,30 @@ app.get('/tasks', (req: Request, res: Response) => {
 });
 
 app.get('/tasks/:id', (req: Request<TaskParams>, res: Response) => {
-  const taskId = req.params.id;
-  for (const task of tasks) {
-    if (task.id === taskId) {
-      res.status(200).send(JSON.stringify(task));
-      return;
-    }
+  const taskId = parseInt(req.params.id, 10);
+  const task = get_task(taskId);
+  if (task) {
+    res.status(200).send(JSON.stringify(task));
+    return;
   }
 
+  // if no task matching the id is found, return 404
   const responseData = {
     "error": `Task ${taskId} not found}`
   };
   res.status(404).send(JSON.stringify(responseData));
 });
 
+// SwaggerUI
+app.use('/docs', SwaggerUI.serve);
+app.get('/docs', SwaggerUI.setup(swaggerDocument));
+
 // ----------- POST ENDPOINTS -----------
 
-app.post('/tasks', async (req: Request, res: Response) => {
-  const { title } = req.body.title;
-  
+app.post('/tasks', (req: Request, res: Response) => { 
   // validate input
-  if (!title || typeof title !== 'string' || title.trim() === '') {
-    res.status(400).send('Bad Request: Title must be a valid non-empty string.');
+  if (validate_input_post(req.body)) {
+    res.status(404).send('Bad Request: Title must be a valid and non-empty string.');
     return;
   }
 
@@ -78,15 +82,101 @@ app.post('/tasks', async (req: Request, res: Response) => {
     }
   }
   const new_id = highest_id + 1;
-  tasks.push( {
+
+  const newTask = {
     id: new_id,
-    title: title.trim(),
+    title: req.body.title.trim(),
     done: false
-  });
+  };
+  tasks.push(newTask);
 
   res.status(201).send(JSON.stringify(tasks[new_id]));
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Express server running at http://localhost:${PORT}/`);
+// ----------- PUT ENDPOINTS -----------
+
+app.put('/tasks/:id', (req: Request<TaskParams>, res: Response) => {
+  // search task
+  const taskId = parseInt(req.params.id, 10);
+  const task = get_task(taskId);
+  if (!task) {
+    const responseData = {
+      "error": `Task ${taskId} not found}`
+    };
+    res.status(404).send(JSON.stringify(responseData));
+    return;
+  }
+
+  // validate new title and update
+  const { title, done } = req.body;
+  
+  if ('title' in req.body) {
+    if (typeof title === 'string') { 
+      if (title.trim()!=='') {
+        task.title = title;
+      } else {
+        res.status(400).send('Bad Request: Title can only be updated to a valid and non-empty string.');
+        return;
+      }
+    } else {
+      res.status(400).send('Bad Request: Title can only be updated to a valid and non-empty string.');
+      return;
+    }
+  } 
+
+  // validate done and update
+  if ('done' in req.body) {
+    if (typeof done === 'boolean') { task.done = done; }
+    else {
+      res.status(400).send('Bad Request: Done must be boolean.');
+      return;
+    }
+  } 
+
+  res.status(200).send(JSON.stringify(task));
 });
+
+// ----------- DELETE ENDPOINTS -----------
+
+app.delete('/tasks/:id', (req: Request<TaskParams>, res: Response) => {
+  const taskId = parseInt(req.params.id, 10);
+  const task = get_task(taskId);
+  if (!task) {
+    const responseData = {
+      "error": `Task ${taskId} not found}`
+    };
+    res.status(404).send(JSON.stringify(responseData));
+    return;
+  }
+
+  tasks.splice(taskId, 1); 
+  res.status(204).send();
+});
+
+app.listen(PORT, () => {
+  console.log(`Express server running at http://localhost:${PORT}/`);
+});
+
+// ----------- AUX FUNCTIONS -----------
+
+function validate_input_post(task: Task): boolean {
+  const { title, done } = task;
+
+  // validate title
+  if (!('title' in task) || typeof title !== 'string') { return false; }
+  else if (title.trim() === '') { return false; }
+
+  // validate done
+  if (!done && typeof done !== 'boolean') { return false; }
+
+  return true;
+}
+
+function get_task(taskId: number): Task | null {
+  for (const task of tasks) {
+    if (task.id === taskId) {
+      return task;
+    }
+  }
+  return null;
+}
